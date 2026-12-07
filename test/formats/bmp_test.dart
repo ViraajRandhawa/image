@@ -129,5 +129,152 @@ void main() {
         expect([p.r, p.g, p.b], equals([v, v, v]));
       }
     });
+
+    group('bmp RLE', () {
+      test('RLE8 runs, absolute mode, end of line, delta, end of bitmap', () {
+        final bmp = _rleBmp(5, 4, 8, 1, [
+          2, 1, 0, 3, 2, 3, 4, 0, 0, 0, // runs and padded absolute run
+          1, 5, 0, 0, // early end of line
+          1, 6, 0, 2, 2, 1, 2, 7, // delta 2 right and 1 up
+          0, 1, // end of bitmap
+        ]);
+        expect(
+            _indices(decodeBmp(bmp)!),
+            equals([
+              [0, 0, 0, 7, 7],
+              [6, 0, 0, 0, 0],
+              [5, 0, 0, 0, 0],
+              [1, 1, 2, 3, 4],
+            ]));
+      });
+
+      test('RLE8 with forceRgba', () {
+        final bmp = _rleBmp(3, 1, 8, 1, [1, 4, 0, 2, 1, 0, 0, 1]);
+        final image = BmpDecoder(forceRgba: true).decode(bmp)!;
+        expect(image.numChannels, 4);
+        expect([for (final p in image) p.toList()],
+            equals([_rgba(4), _rgba(0), _rgba(0)]));
+      });
+
+      test('RLE4 runs, absolute mode, end of line, delta, end of bitmap', () {
+        final bmp = _rleBmp(7, 3, 4, 2, [
+          4, 0x12, 0, 3, 0x34, 0x50, 0, 0, // alternating run, absolute run
+          0, 5, 0x56, 0x7a, 0xb0, 0, 2, 0x89, 0, 0, // padded absolute run
+          1, 0xc0, 0, 2, 3, 0, 1, 0xd0, 0, 1, // delta 3 right
+        ]);
+        final image = decodeBmp(bmp)!;
+        expect(image.format, Format.uint4);
+        expect(
+            _indices(image),
+            equals([
+              [12, 0, 0, 0, 13, 0, 0],
+              [5, 6, 7, 10, 11, 8, 9],
+              [1, 2, 1, 2, 3, 4, 5],
+            ]));
+      });
+
+      test('top-down RLE8', () {
+        final bmp = _rleBmp(4, -2, 8, 1, [0, 4, 1, 2, 3, 4, 0, 0, 4, 9, 0, 1]);
+        expect(
+            _indices(decodeBmp(bmp)!),
+            equals([
+              [1, 2, 3, 4],
+              [9, 9, 9, 9],
+            ]));
+      });
+
+      test('RLE data without an end of bitmap marker', () {
+        for (final data in [
+          [2, 1, 0, 0, 2, 2, 0, 0],
+          [2, 1, 0, 0, 2, 2],
+        ]) {
+          expect(
+              _indices(decodeBmp(_rleBmp(2, 2, 8, 1, data))!),
+              equals([
+                [2, 2],
+                [1, 1],
+              ]));
+        }
+      });
+
+      test('RLE pixels outside the image are ignored', () {
+        final bmp = _rleBmp(3, 2, 8, 1, [
+          5, 1, 0, 0, // run longer than the row
+          0, 4, 1, 2, 3, 4, // absolute run longer than the row
+          0, 2, 5, 5, 1, 2, // delta out of the image
+          0, 1,
+        ]);
+        expect(
+            _indices(decodeBmp(bmp)!),
+            equals([
+              [1, 2, 3],
+              [1, 1, 1],
+            ]));
+      });
+
+      test('truncated RLE data throws', () {
+        for (final data in [
+          [0, 5, 1, 2], // absolute run
+          [0, 2, 1], // delta
+          [2, 1, 3], // run
+        ]) {
+          expect(() => decodeBmp(_rleBmp(4, 2, 8, 1, data)),
+              throwsA(isA<ImageException>()));
+        }
+      });
+
+      test('RLE with the wrong bits per pixel throws', () {
+        expect(() => decodeBmp(_rleBmp(2, 1, 4, 1, [2, 1, 0, 1])),
+            throwsA(isA<ImageException>()));
+        expect(() => decodeBmp(_rleBmp(2, 1, 8, 2, [2, 1, 0, 1])),
+            throwsA(isA<ImageException>()));
+      });
+
+      test('RLE respects maxPixels', () {
+        final bmp = _rleBmp(5, 4, 8, 1, [5, 1, 0, 1]);
+        expect(() => BmpDecoder(maxPixels: 19).decode(bmp),
+            throwsA(isA<ImageException>()));
+        expect(BmpDecoder(maxPixels: 20).decode(bmp), isNotNull);
+      });
+    });
   });
 }
+
+/// A BMP with a BITMAPINFOHEADER, the 16 colors of [_rgba] and the given
+/// pixel [data], compressed with RLE8 ([compression] 1) or RLE4 (2).
+Uint8List _rleBmp(
+    int width, int height, int bitsPerPixel, int compression, List<int> data) {
+  const numColors = 16;
+  const offset = 14 + 40 + 4 * numColors;
+  final bytes = ByteData(offset + data.length)
+    ..setUint8(0, 0x42) // BM
+    ..setUint8(1, 0x4d)
+    ..setUint32(2, offset + data.length, Endian.little)
+    ..setUint32(10, offset, Endian.little)
+    ..setUint32(14, 40, Endian.little)
+    ..setInt32(18, width, Endian.little)
+    ..setInt32(22, height, Endian.little)
+    ..setUint16(26, 1, Endian.little)
+    ..setUint16(28, bitsPerPixel, Endian.little)
+    ..setUint32(30, compression, Endian.little)
+    ..setUint32(34, data.length, Endian.little)
+    ..setUint32(46, numColors, Endian.little);
+  for (var i = 0; i < numColors; ++i) {
+    final c = _rgba(i);
+    bytes
+      ..setUint8(54 + i * 4, c[2])
+      ..setUint8(55 + i * 4, c[1])
+      ..setUint8(56 + i * 4, c[0]);
+  }
+  return bytes.buffer.asUint8List()..setAll(offset, data);
+}
+
+List<int> _rgba(int index) => [index * 10, 100 + index, 255 - index, 255];
+
+List<List<int>> _indices(Image image) => [
+      for (var y = 0; y < image.height; ++y)
+        [
+          for (var x = 0; x < image.width; ++x)
+            image.getPixel(x, y).index.toInt()
+        ]
+    ];

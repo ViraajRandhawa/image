@@ -71,8 +71,16 @@ class BmpDecoder extends Decoder {
 
     checkPixels(inf.width, inf.height, maxPixels);
     final bpp = inf.bitsPerPixel;
+    final rle = inf.compression == BmpCompression.rle8 ||
+        inf.compression == BmpCompression.rle4;
     final rowStride = ((inf.width * bpp + 31) ~/ 32) * 4;
-    if (rowStride * inf.height > _input.length) {
+    if (rle) {
+      final rleBpp = inf.compression == BmpCompression.rle8 ? 8 : 4;
+      if (bpp != rleBpp) {
+        throw ImageException('BMP ${inf.compression.name} compression needs '
+            '$rleBpp bits per pixel, not $bpp');
+      }
+    } else if (rowStride * inf.height > _input.length) {
       throw ImageException('Truncated BMP data');
     }
     final nc = forceRgba
@@ -110,6 +118,11 @@ class BmpDecoder extends Decoder {
         numChannels: nc,
         palette: palette);
 
+    if (rle) {
+      _decodeRle(inf, image);
+      return image;
+    }
+
     for (var y = image.height - 1; y >= 0; --y) {
       final line = inf.readBottomUp ? y : image.height - 1 - y;
       final row = _input.readBytes(rowStride);
@@ -137,6 +150,88 @@ class BmpDecoder extends Decoder {
     }
 
     return image;
+  }
+
+  /// Decodes RLE8 or RLE4 pixel data into [image]. Pixels the data skips, with
+  /// a delta or an early end of line or end of bitmap, get palette index 0.
+  /// Pixels outside the image are ignored.
+  void _decodeRle(BmpInfo inf, Image image) {
+    final rle4 = inf.compression == BmpCompression.rle4;
+    final w = image.width;
+    final h = image.height;
+    final indices = Uint8List(w * h);
+    // x and y count from the first row stored, which is the bottom row
+    // unless the image is top-down.
+    var x = 0;
+    var y = 0;
+    void setIndex(int index) {
+      if (x < w) {
+        final line = inf.readBottomUp ? h - 1 - y : y;
+        indices[line * w + x] = index;
+      }
+      x++;
+    }
+
+    void ensure(int count) {
+      if (_input.length < count) {
+        throw ImageException('Truncated BMP ${inf.compression.name} data');
+      }
+    }
+
+    // Without an end of bitmap marker, the data ends with the input.
+    while (y < h && !_input.isEOS) {
+      ensure(2);
+      final count = _input.readByte();
+      final value = _input.readByte();
+      if (count > 0) {
+        // Encoded mode: count pixels of one index, or for RLE4 of the two
+        // indices in value, alternating.
+        for (var i = 0; i < count; ++i) {
+          setIndex(!rle4
+              ? value
+              : i.isEven
+                  ? value >> 4
+                  : value & 0xf);
+        }
+      } else if (value == 0) {
+        // End of line
+        x = 0;
+        y++;
+      } else if (value == 1) {
+        // End of bitmap
+        break;
+      } else if (value == 2) {
+        // Delta: move right and up (down for top-down images)
+        ensure(2);
+        x += _input.readByte();
+        y += _input.readByte();
+      } else {
+        // Absolute mode: value indices follow, padded to a 16-bit boundary
+        final length = rle4 ? (value + 1) ~/ 2 : value;
+        final padded = length + (length & 1);
+        ensure(padded);
+        final bytes = _input.readBytes(padded);
+        for (var i = 0; i < value; ++i) {
+          setIndex(!rle4
+              ? bytes[i]
+              : i.isEven
+                  ? bytes[i >> 1] >> 4
+                  : bytes[i >> 1] & 0xf);
+        }
+      }
+    }
+
+    final pal = inf.palette!;
+    var i = 0;
+    for (final p in image) {
+      final index = indices[i++];
+      if (forceRgba) {
+        p.setRgba(pal.getRed(index), pal.getGreen(index), pal.getBlue(index),
+            pal.getAlpha(index));
+      } else {
+        p.index = index;
+      }
+    }
   }
 
   /// Decode the file and extract a single image from it. If the file is
