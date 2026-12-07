@@ -13,6 +13,14 @@ double _linear(
         double icc, double inc, double icn, double inn, double kx, double ky) =>
     icc + kx * (inc - icc + ky * (icc + inn - icn - inc)) + ky * (icn - icc);
 
+Int32List _scaleTable(int srcSize, int dstSize) {
+  final table = Int32List(dstSize);
+  for (var i = 0; i < dstSize; ++i) {
+    table[i] = (i * srcSize) ~/ dstSize;
+  }
+  return table;
+}
+
 /// Returns a resized copy of the [src] Image.
 /// If [height] isn't specified, then it will be determined by the aspect
 /// ratio of [src] and [width].
@@ -117,17 +125,11 @@ Image copyResize(Image src,
     y2 = height;
   }
 
-  if (width == srcWidth && height == srcHeight) {
+  // The frames of an image can have different sizes, as in a multi-size ICO.
+  if (src.frames.every((frame) =>
+      orientedWidth(frame, orientation) == width &&
+      orientedHeight(frame, orientation) == height)) {
     return orientation == 1 ? src.clone() : bakeOrientation(src);
-  }
-
-  final scaleX = Int32List(w);
-  for (var x = 0; x < w; ++x) {
-    scaleX[x] = (x * srcWidth) ~/ w;
-  }
-  final scaleY = Int32List(h);
-  for (var y = 0; y < h; ++y) {
-    scaleY[y] = (y * srcHeight) ~/ h;
   }
 
   Image? firstFrame;
@@ -140,8 +142,12 @@ Image copyResize(Image src,
     firstFrame?.addFrame(dst);
     firstFrame ??= dst;
 
-    final dy = orientedHeight(frame, orientation) / h;
-    final dx = orientedWidth(frame, orientation) / w;
+    final frameWidth = orientedWidth(frame, orientation);
+    final frameHeight = orientedHeight(frame, orientation);
+    final dy = frameHeight / h;
+    final dx = frameWidth / w;
+    final scaleX = _scaleTable(frameWidth, w);
+    final scaleY = _scaleTable(frameHeight, h);
 
     if (maintainAspect && backgroundColor != null) {
       dst.clear(backgroundColor);

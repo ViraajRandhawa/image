@@ -800,5 +800,88 @@ void main() {
         }
       });
     }
+
+    group('copyResize of frames with different sizes', () {
+      // Each quadrant of a frame has its own red value, so a frame sampled
+      // with the wrong scale shows the wrong value at a corner.
+      Image quadrants(int size, Format format, int numChannels) {
+        final values =
+            format == Format.uint4 ? [1, 5, 9, 13] : [10, 80, 150, 220];
+        final frame = Image(
+            width: size,
+            height: size,
+            format: format,
+            numChannels: numChannels);
+        for (final pixel in frame) {
+          final quadrant = (pixel.x < size ~/ 2 ? 0 : 1) +
+              (pixel.y < size ~/ 2 ? 0 : 2);
+          pixel
+            ..r = values[quadrant]
+            ..a = pixel.maxChannelValue;
+        }
+        return frame;
+      }
+
+      Image multiSize(List<int> sizes,
+          {Format format = Format.uint8, int numChannels = 4}) {
+        final image = quadrants(sizes.first, format, numChannels);
+        for (final size in sizes.skip(1)) {
+          image.addFrame(quadrants(size, format, numChannels));
+        }
+        return image;
+      }
+
+      void expectQuadrants(Image resized, int size, List<int> sizes) {
+        final values = resized.format == Format.uint4
+            ? [1, 5, 9, 13]
+            : [10, 80, 150, 220];
+        expect(resized.numFrames, sizes.length);
+        for (var i = 0; i < resized.numFrames; i++) {
+          final frame = resized.frames[i];
+          final reason = 'frame $i (${sizes[i]}x${sizes[i]})';
+          expect([frame.width, frame.height], [size, size], reason: reason);
+          expect(
+              [
+                frame.getPixel(0, 0).r,
+                frame.getPixel(size - 1, 0).r,
+                frame.getPixel(0, size - 1).r,
+                frame.getPixel(size - 1, size - 1).r,
+              ],
+              values,
+              reason: reason);
+        }
+      }
+
+      for (final sizes in [
+        [48, 16],
+        [16, 48],
+      ]) {
+        for (final interpolation in Interpolation.values) {
+          test('$sizes ${interpolation.name}', () {
+            final resized = copyResize(multiSize(sizes),
+                width: 32, interpolation: interpolation);
+            expectQuadrants(resized, 32, sizes);
+          });
+        }
+
+        test('$sizes nearest uint4', () {
+          final resized = copyResize(
+              multiSize(sizes, format: Format.uint4, numChannels: 1),
+              width: 32);
+          expectQuadrants(resized, 32, sizes);
+        });
+
+        test('$sizes to the size of the first frame', () {
+          final resized = copyResize(multiSize(sizes), width: sizes.first);
+          expectQuadrants(resized, sizes.first, sizes);
+        });
+      }
+
+      test('decoded multi-size ICO', () {
+        final ico = decodeIco(IcoEncoder().encode(multiSize([48, 16])))!;
+        expect([for (final frame in ico.frames) frame.width], [48, 16]);
+        expectQuadrants(copyResize(ico, width: 32), 32, [48, 16]);
+      });
+    });
   });
 }
