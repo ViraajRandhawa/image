@@ -396,6 +396,22 @@ void main() {
       expect(() => decodeBmp(bmp), _throwsImageException);
     });
 
+    test('BMP RLE with too little data for its size', () {
+      final bmp = Uint8List(14 + 40 + 4 + 2);
+      ByteData.sublistView(bmp)
+        ..setUint16(0, 0x424d) // BM
+        ..setUint32(10, 14 + 40 + 4, Endian.little) // pixel data offset
+        ..setUint32(14, 40, Endian.little) // BITMAPINFOHEADER
+        ..setInt32(18, 5000, Endian.little) // width
+        ..setInt32(22, 5000, Endian.little) // height
+        ..setUint16(26, 1, Endian.little) // planes
+        ..setUint16(28, 8, Endian.little) // bits per pixel
+        ..setUint32(30, 1, Endian.little) // RLE8
+        ..setUint32(46, 1, Endian.little) // colors
+        ..setUint16(58, 0x0001); // end of bitmap
+      expect(() => decodeBmp(bmp), _throwsImageException);
+    });
+
     test('PNM with a negative size', () {
       final pnm = Uint8List.fromList('P1\n-2 -2\n0 1 0 1\n'.codeUnits);
       expect(decodePnm(pnm), isNull);

@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import '../color/format.dart';
@@ -79,6 +80,11 @@ class BmpDecoder extends Decoder {
       if (bpp != rleBpp) {
         throw ImageException('BMP ${inf.compression.name} compression needs '
             '$rleBpp bits per pixel, not $bpp');
+      }
+      // An RLE run holds at most 255 pixels in 2 bytes, so data claiming
+      // many more pixels than that is rejected rather than allocated.
+      if (inf.width * inf.height > max(128 * _input.length, 1 << 24)) {
+        throw ImageException('BMP RLE data is too small for its size');
       }
     } else if (rowStride * inf.height > _input.length) {
       throw ImageException('Truncated BMP data');
@@ -164,12 +170,15 @@ class BmpDecoder extends Decoder {
     // unless the image is top-down.
     var x = 0;
     var y = 0;
-    void setIndex(int index) {
-      if (x < w) {
-        final line = inf.readBottomUp ? h - 1 - y : y;
-        indices[line * w + x] = index;
+    // Sets n pixels of the row from x to index(i), drops the ones past the
+    // end of the row and moves x past all n.
+    void setIndices(int n, int Function(int i) index) {
+      final line = inf.readBottomUp ? h - 1 - y : y;
+      final start = line * w + x;
+      for (var i = 0; i < n && x + i < w; ++i) {
+        indices[start + i] = index(i);
       }
-      x++;
+      x += n;
     }
 
     void ensure(int count) {
@@ -186,13 +195,13 @@ class BmpDecoder extends Decoder {
       if (count > 0) {
         // Encoded mode: count pixels of one index, or for RLE4 of the two
         // indices in value, alternating.
-        for (var i = 0; i < count; ++i) {
-          setIndex(!rle4
-              ? value
-              : i.isEven
-                  ? value >> 4
-                  : value & 0xf);
-        }
+        setIndices(
+            count,
+            (i) => !rle4
+                ? value
+                : i.isEven
+                    ? value >> 4
+                    : value & 0xf);
       } else if (value == 0) {
         // End of line
         x = 0;
@@ -211,13 +220,13 @@ class BmpDecoder extends Decoder {
         final padded = length + (length & 1);
         ensure(padded);
         final bytes = _input.readBytes(padded);
-        for (var i = 0; i < value; ++i) {
-          setIndex(!rle4
-              ? bytes[i]
-              : i.isEven
-                  ? bytes[i >> 1] >> 4
-                  : bytes[i >> 1] & 0xf);
-        }
+        setIndices(
+            value,
+            (i) => !rle4
+                ? bytes[i]
+                : i.isEven
+                    ? bytes[i >> 1] >> 4
+                    : bytes[i >> 1] & 0xf);
       }
     }
 

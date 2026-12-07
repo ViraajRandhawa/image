@@ -218,8 +218,10 @@ void main() {
           [0, 2, 1], // delta
           [2, 1, 3], // run
         ]) {
-          expect(() => decodeBmp(_rleBmp(4, 2, 8, 1, data)),
-              throwsA(isA<ImageException>()));
+          expect(
+              () => decodeBmp(_rleBmp(4, 2, 8, 1, data)),
+              throwsA(isA<ImageException>().having(
+                  (e) => e.message, 'message', 'Truncated BMP rle8 data')));
         }
       });
 
