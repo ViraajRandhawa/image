@@ -82,8 +82,7 @@ class PixelUint2 extends Iterable<num> implements Pixel {
   bool get isHdrFormat => image.isHdrFormat;
 
   @override
-  bool get isValid =>
-      x >= 0 && x < (image.width - 1) && y >= 0 && y < (image.height - 1);
+  bool get isValid => x >= 0 && x < image.width && y >= 0 && y < image.height;
 
   int get bitsPerPixel => image.palette != null ? 2 : image.numChannels << 1;
 

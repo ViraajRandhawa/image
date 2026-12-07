@@ -63,8 +63,7 @@ class PixelInt32 extends Iterable<num> implements Pixel {
   bool get isHdrFormat => image.isHdrFormat;
 
   @override
-  bool get isValid =>
-      x >= 0 && x < (image.width - 1) && y >= 0 && y < (image.height - 1);
+  bool get isValid => x >= 0 && x < image.width && y >= 0 && y < image.height;
 
   @override
   int get x => _x;
